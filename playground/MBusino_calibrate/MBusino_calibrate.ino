@@ -78,11 +78,11 @@ You should have received a copy of the GNU General Public License along with thi
 #define SEALEVELPRESSURE_HPA (1013.25)
 
 EspMQTTClient client(
-  WLAN_SSID,       // WLAN-SSID mit Anführungszeichen eintragen "meineSSID"
-  WLAN_PASSWORT,   // WLAN Passwort mit Anführungszeichen eintragen "meineSSID"
-  MQTT_Broker,     // MQTT Broker server ip mit Anführungszeichen eintragen "192.168.x.x"
+  WLAN_SSID,       // WLAN-SSID in quote marks "mySSID"
+  WLAN_PASSWORD,   // WLAN Password in quote marks "myPassword"
+  MQTT_Broker,     // MQTT Broker IP address in quote marks "192.168.x.x"
   "MQTTUsername",  // Can be omitted if not needed
-  "MQTTPassword",  // Can be omitted if not needed -- auch Passwort für OTA Update über die Arduino IDE 2
+  "MQTTPassword",  // Can be omitted if not needed -- also password for OTA Update with Arduino IDE 2
   MBUSINO_NAME,    // Client name that uniquely identify your device
   1883             // The MQTT port, default to 1883. this line can be omitted
 );
@@ -109,16 +109,16 @@ bool firstrun = true;
 int Startadd = 0x13;  // Start address for decoding
 char jsonstring[6144] = { 0 };
 
-float OW[5] = {0};         // Variablen für die DS18B20 Onewire Sensoren S1
-float temperatur = 0;  // Variablen für den BLE280 am I2C
+float OW[5] = {0};         // variables for DS18B20 Onewire sensors 
+float temperatur = 0;      // Variablen für den BLE280 am I2C
 float druck = 0;
 float hoehe = 0;
 float feuchte = 0;
 
 bool bmeStatus;
 
-int publIntervalSensoren = 10000;  // Veröffentlichungsintervall der Sensoren in Millisekunden
-int MbusInterval = 5000;           // Inervall für die MBus Abfragen in Millisekunden
+int publIntervalSensoren = 10000;  // publication interval for sensor values in milliseconds
+int MbusInterval = 5000;           // interval for MBus request in milliseconds
 
 unsigned long timerMQTT = 15000;
 unsigned long timerSensorRefresh1 = 0;
@@ -192,8 +192,7 @@ void setup() {
 
 // This function is called once everything is connected (Wifi and MQTT)
 // WARNING : YOU MUST IMPLEMENT IT IF YOU USE EspMQTTClient
-void onConnectionEstablished() {
-  // sendet eine Nachricht wenn mit MQTT Broker verbunden.
+void onConnectionEstablished() {  // send a message to MQTT broker if connected.
   client.publish(MBUSINO_NAME"/start", "bin hoch gefahren, WLAN und MQTT seht ");
 
   client.subscribe(MBUSINO_NAME"/calibrateAverage", [](const String &mqttpayload) {

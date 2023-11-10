@@ -1,33 +1,81 @@
 # MBusino
-Ein ESP8266 D1 Mini Shield zur Aufnahme verschiedener Messwerte und deren Versand per MQTT
+ESP8266 D1 Mini Shield for meassuring and sending some values with MQTT
 
-- M-Bus z.B. Wärmemengenzähler 
-- OneWire 5x z.B. DS18B20, Temperatur
-- I²C z.B. BME280, Temperatur, rel. Luftfeuchte, Luftdruck
+- M-Bus e.g. heatmeter 
+- OneWire 5x z.B. DS18B20, temperature
+- I²C z.B. BME280, temperatur, r. humidity, air pressure
+
+* the "old Sensostar only" code is archived.
 
 ## Hardware
-Das Shield ist ein mit Fritzing konstruiertes Board.
-Der M-Bus wird über einen aufsteckbaren M-Bus Master bereitgestellt.
-https://de.aliexpress.com/item/33008746192.html --> der Master!
+The PCB is designed with fritzing.
+M-Bus is provided by a piggyback M-Bus master.
+https://de.aliexpress.com/item/33008746192.html --> the Master!
 
-Ausser der USB Spannungsversorgung des D1 Mini ist kein weiteres Netzteil nötig.
+Beside the USB power supply of D1 Mini is no other adapter necessary.
+
+The Board is usable for only M-Bus (see MBusino_naked code) or only sensor meassuring as well.  
+
+you can use 2,54mm terminals or JST XH to connect the DS18B20
+
+You will find a 3D-printable PCB case inside the case folder.  
+
+To save mony, I place omnibus orders for all parts.
+
+## calibration capabilitys. 
+
+Most DS18B20 are faked and out of specifications.
+You can calibrate the sensors by sending a MQTT message to MBusino.
+
+### 1. Set the average of all DS sensors
+* MQTT Topic: CMBusino/calibrateAverage
+* MQTT Payload: no matter
+
+Make the average of the connected sensors and add an offset to every sensor. After the calibration, all sensors will show the same value.
+You have to bring all connected sensors to the same environment, wait a little bit and send the calibration message.
+
+### 2. Calibrate to a connected Bosch BME280 Sensor
+* MQTT Topic: CMBusino/calibrateBME
+* MQTT Payload: no matter
+
+Make an offset for every DS sensor based at the meassured value of the BME sensor. After the calibration, all sensors will show the same value.
+You have to bring all connected sensors to the same environment, wait a little bit and send the calibration message.
+
+### 3. Calibration by hand
+* MQTT Topic: CMBusino/calibrateSensor
+* MQTT Payload: Number of the Sensor to calibrate (only the number). e.g.S3 = 3
+* MQTT Topic: CMBusino/calibrateValue
+* MQTT Payload: a float number e.g. -0.15
+
+Manipulate the offset of a single sensor by sending Sensor numbers and values. The transmitted value will be added to the current offset. First chose the sensor, then send the value. If a sensor is chosed, you can manipulate multiple times the same sensor.
+
+
+### 4. Set all offsets to 0
+* MQTT Topic: CMBusino/calibrateSet0
+* MQTT Payload: no matter
+
+Self explanatory.
+
 
 ## known issues
-- Flashen über USB ist nur möglich, wenn der MBus Master nicht aufgesteckt ist. OTA Update geht aber.
+- Flashing over USB is only possible if the M-Bus master is not connected. OTA update work fine.
 
-- Das Projekt befindet sich im Aufbau. Der Code ist funktionsfähig. M-BUS ist bis jetzt nur mit dem Sensostar U implementiert.
+- Do not use 2 Boards without changing the name. #define MBUSINO_NAME "MBusino"
 
-- ~~Beim aktuellen Prototypen ist die Beschriftung von 3V3 und DAT bei den OneWire Sensoren vertauscht (S1-S5).~~ [bei V0.3 behoben]
+- M-Bus is only tested with a "Engelmann Sensostar U" at the moment, but should work with other M-Bus divices. If you have M-Bus issues, let me know.
 
-## Danke
-Der M-Bus Teil und die Headerdateien sind ein Extrakt aus https://github.com/NerdyProjects/HousebusNode_Heatpump
-Danke an User NerdyProjects 
+- Code will only work with the modified MBUSPayload library. 
 
-## Aktuelles
-Hier oben unter Discussion sind die aktuellen Entwicklungsideen zu finden. Beteiligung ist gerne gesehen.
+https://github.com/Zeppelin500/mbus-payload
+
+## Credits
+* AllWize for the library to decode M-Bus
+* HWHardsoft for the M-Bus communication
+
+## current topics
+
 https://github.com/Zeppelin500/MBusino/discussions
 
-* neueste Entwicklung: **MBusino_naked** https://github.com/Zeppelin500/MBusino/tree/main/SRC/MBusino_naked
 
 
 ## Lizenz
