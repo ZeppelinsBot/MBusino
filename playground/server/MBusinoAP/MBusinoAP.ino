@@ -1,5 +1,7 @@
 /*
-# MBusino7 with Access Point
+# MBusinoAP - MBusino with Access Point setup portal
+
+https://github.com/Zeppelin500/MBusino/
 
 ## Licence
 ****************************************************
@@ -79,8 +81,8 @@ struct settings {
   uint16_t extension;
   char mqttUser[30];
   char mqttPswrd[30]; 
-  uint16_t sensorInterval;
-  uint16_t mbusInterval; 
+  uint32_t sensorInterval;
+  uint32_t mbusInterval; 
 } userData = {};
 
 bool mqttcon = false;
@@ -251,19 +253,19 @@ void loop() {
     ESP.restart();
   }
   
-  ////////////////////////////////////////////////////
-  if(timer+10000<millis()){
+  /////////////////for debug///////////////////////////////////
+  if((millis()-timer) >10000){
     timer = millis();
-    client.publish("server/ssid", String(userData.ssid)); 
-    client.publish("server/password", String(userData.password)); 
-    client.publish("server/broker", String(userData.broker)); 
-    client.publish("server/port", String(userData.mqttPort)); 
-    client.publish("server/user", String(userData.mqttUser)); 
-    client.publish("server/pswd", String(userData.mqttPswrd)); 
-    client.publish("server/name", String(userData.mbusinoName)); 
-    client.publish("server/extension", String(userData.extension)); 
-    client.publish("server/mbusInterval", String(userData.mbusInterval)); 
-    client.publish("server/sensorInterval", String(userData.sensorInterval));     
+    client.publish(String(userData.mbusinoName) + "eeprom/ssid", String(userData.ssid)); 
+    //client.publish(String(userData.mbusinoName) + "eeprom/password", String(userData.password)); 
+    client.publish(String(userData.mbusinoName) + "eeprom/broker", String(userData.broker)); 
+    client.publish(String(userData.mbusinoName) + "eeprom/port", String(userData.mqttPort)); 
+    client.publish(String(userData.mbusinoName) + "eeprom/user", String(userData.mqttUser)); 
+    client.publish(String(userData.mbusinoName) + "eeprom/pswd", String(userData.mqttPswrd)); 
+    client.publish(String(userData.mbusinoName) + "eeprom/name", String(userData.mbusinoName)); 
+    client.publish(String(userData.mbusinoName) + "eeprom/extension", String(userData.extension)); 
+    client.publish(String(userData.mbusinoName) + "eeprom/mbusInterval", String(userData.mbusInterval)); 
+    client.publish(String(userData.mbusinoName) + "eeprom/sensorInterval", String(userData.sensorInterval));     
   }
   ///////////////////////////////////////////////////////////
   
