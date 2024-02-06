@@ -101,8 +101,8 @@ void onConnectionEstablished() {  // send a message to MQTT broker if connected.
 void loop() {
   client.loop();  //MQTT Funktion
   loop_start = millis();
-   while (Serial.available() && (millis() - setTimer) < 7000) { // Serial buffer leeren
-      byte val = Serial.read();
+   while (Serial->available() && (millis() - setTimer) < 7000) { // Serial buffer leeren
+      byte val = Serial->read();
       client.publish(String(MBUSINO_NAME "/serialAviable/recieved_" + String(scanAddress)), String(val)); 
     }
   if((millis() - setTimer) > 7000 && normalize == true){  
@@ -113,8 +113,8 @@ void loop() {
   }
   if((millis() - setTimer2) > 8000 && normalize2 == true){  
     mbus_normalize(0xFD);
-    if (Serial.available()) {
-      byte val = Serial.read();
+    if (Serial->available()) {
+      byte val = Serial->read();
       client.publish(String(MBUSINO_NAME "/normalized2/recieved_" + String(scanAddress)), String(val)); 
     }
     client.publish(String(MBUSINO_NAME"/normalize2"), "done");
@@ -136,8 +136,8 @@ void loop() {
   if((millis() - scanTimer) > 1000 && scanned == true && setAdress == false){
     client.publish(String(MBUSINO_NAME "/reading/" + String(scanAddress)), "done");  
     scanTimer = millis();
-    if (Serial.available()) {
-      byte val = Serial.read();
+    if (Serial->available()) {
+      byte val = Serial->read();
       client.publish(String(MBUSINO_NAME "/reading/recieved_" + String(scanAddress)), String(val)); 
     }
   scanned = false;
