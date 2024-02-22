@@ -1,11 +1,7 @@
 /*
-# MBusino_calibrate 
+# MBusinoAP - MBusino with Access Point setup portal
 
-M-Bus/OneWire/I²C --> MQTT-Gateway with a shield for ESP8266 D1 mini
-
-- M-Bus e.g. heatmeter 
-- OneWire 5x e.g. DS18B20, temperature
-- I²C e.g.. BME280, temperatur, r. humidity, air pressure
+https://github.com/Zeppelin500/MBusino/
 
 ## Licence
 ****************************************************
@@ -16,47 +12,43 @@ You should have received a copy of the GNU General Public License along with thi
 ****************************************************
 */
 
-#include <EspMQTTClient.h>
+
+#include <PubSubClient.h>
 #include <OneWire.h>            // Library for OneWire Bus
 #include <DallasTemperature.h>  //Library for DS18B20 Sensors
 #include <Wire.h>
+#include <ESP8266WiFi.h>
+#include <ESPAsyncWebServer.h> 
+#include <ESPAsyncTCP.h>
+#include <DNSServer.h>
+#include <ArduinoOTA.h>
+
+#include <MBusinoLib.h>  // Library for decode M-Bus
+#include <ArduinoJson.h>
+#include <EEPROM.h>
+
 #include <Adafruit_Sensor.h>
 #include <Adafruit_BME280.h>
 
-#include <credentials.h>  // <-- comment it out if you use no library for WLAN access data.
-
-#include <MBusinoLib.h>  // Library for decode M-Bus
-#include "ArduinoJson.h"
-#include <EEPROM.h>
-
-#define MBUSINO_NAME "MBusino" // If you have more MBusinos, rename it inside quote marks, or it cause some network and MQTT problems. Also you cant reach your MBusino from Arduino IDE
-
-#define MBUS_BAUD_RATE 2400
-#define MBUS_ADDRESS 0xFE  // brodcast
-#define MBUS_TIMEOUT 1000  // milliseconds
-#define MBUS_DATA_SIZE 254
-#define MBUS_GOOD_FRAME true
-#define MBUS_BAD_FRAME false
+#define MBUSINO_VERSION "0.7.2"
 
 #define ONE_WIRE_BUS1 2   //D4
 #define ONE_WIRE_BUS2 13  //D7
 #define ONE_WIRE_BUS3 12  //D6
 #define ONE_WIRE_BUS4 14  //D5
 #define ONE_WIRE_BUS5 0   //D3
+#define ONE_WIRE_BUS6 5   //D1
+#define ONE_WIRE_BUS7 4   //D2
 
 #define SEALEVELPRESSURE_HPA (1013.25)
-
-EspMQTTClient client(
-  WLAN_SSID,       // WLAN-SSID in quote marks "mySSID"
-  WLAN_PASSWORD,   // WLAN Password in quote marks "myPassword"
-  MQTT_Broker,     // MQTT Broker IP address in quote marks "192.168.x.x"
-  "MQTTUsername",  // Can be omitted if not needed
-  "MQTTPassword",  // Can be omitted if not needed -- also password for OTA Update with Arduino IDE 2
-  MBUSINO_NAME,    // Client name that uniquely identify your device
-  1883             // The MQTT port, default to 1883. this line can be omitted
-);
-
 Adafruit_BME280 bme;  // I2C
+
+WiFiClient espClient;
+PubSubClient client(espClient);
+DNSServer dnsServer;
+AsyncWebServer server(80);
+AsyncWebSocket ws("/ws"); // access at ws://[esp ip]/ws
+AsyncEventSource events("/events"); // event source (Server-Sent events)
 
 // Setup a oneWire instance to communicate with any OneWire devices (not just Maxim/Dallas temperature ICs)
 OneWire oneWire1(ONE_WIRE_BUS1);
@@ -65,6 +57,10 @@ OneWire oneWire3(ONE_WIRE_BUS3);
 OneWire oneWire4(ONE_WIRE_BUS4);
 OneWire oneWire5(ONE_WIRE_BUS5);
 
+OneWire oneWire6(ONE_WIRE_BUS6);
+OneWire oneWire7(ONE_WIRE_BUS7);
+
+
 // Pass our oneWire reference to Dallas Temperature.
 DallasTemperature sensor1(&oneWire1);
 DallasTemperature sensor2(&oneWire2);
@@ -72,27 +68,48 @@ DallasTemperature sensor3(&oneWire3);
 DallasTemperature sensor4(&oneWire4);
 DallasTemperature sensor5(&oneWire5);
 
-unsigned long loop_start = 0;
-unsigned long last_loop = 0;
-bool firstrun = true;
-int Startadd = 0x13;  // Start address for decoding
-char jsonstring[6144] = { 0 };
+DallasTemperature sensor6(&oneWire6);
+DallasTemperature sensor7(&oneWire7);
 
-float OW[5] = {0};         // variables for DS18B20 Onewire sensors 
+
+struct settings {
+  char ssid[30];
+  char password[30];
+  char mbusinoName[11];
+  char broker[20];
+  uint16_t mqttPort;
+  uint16_t extension;
+  char mqttUser[30];
+  char mqttPswrd[30]; 
+  uint32_t sensorInterval;
+  uint32_t mbusInterval; 
+} userData = {"SSID","Password","MBusino","192.168.1.7",1883,5,"mqttUser","mqttPasword",5000,120000};
+
+bool mqttcon = false;
+bool apMode = false;
+bool credentialsReceived = false;
+uint16_t conCounter = 0;
+
+int Startadd = 0x13;  // Start address for decoding
+
+float OW[7] = {0};         // variables for DS18B20 Onewire sensors 
 float temperatur = 0;      // Variablen für den BLE280 am I2C
 float druck = 0;
 float hoehe = 0;
 float feuchte = 0;
-
 bool bmeStatus;
 
-int publIntervalSensoren = 10000;  // publication interval for sensor values in milliseconds
-int MbusInterval = 5000;           // interval for MBus request in milliseconds
+bool mbusReq = false;
+bool waitForRestart = false;
 
 unsigned long timerMQTT = 15000;
 unsigned long timerSensorRefresh1 = 0;
 unsigned long timerSensorRefresh2 = 0;
 unsigned long timerMbus = 0;
+unsigned long timerMbus2 = 0;
+unsigned long timerDebug = 0;
+unsigned long timerReconnect = 0;
+unsigned long timerRestart = 0;
 
 void mbus_request_data(byte address);
 void mbus_short_frame(byte address, byte C_field);
@@ -100,154 +117,253 @@ bool mbus_get_response(byte *pdata, unsigned char len_pdata);
 void calibrationAverage();
 void calibrationSensor(uint8_t sensor);
 void calibrationValue(float value);
-void calibrationBME();
 void calibrationSet0();
+void calibrationBME();
+void setupServer();
 
-// ------------------- new code for calibration -----------------------------------
 uint8_t eeAddrCalibrated = 0;
-uint8_t eeAddrOffset[5] = {4,8,12,16,20};  //EEPROM address to start reading from
-int calibrated = 500;  // shows if EEPROM used befor
-float offset[5] = {0};
-float OWwO[5] = {0};  // Variables for DS18B20 Onewire Sensores with Offset (One Wire1 with Offset)
-bool OWnotconnected[5] = {false};
+uint8_t eeAddrCredentialsSaved = 32;
+uint8_t eeAddrOffset[7] = {4,8,12,16,20,24,28};  //EEPROM address to start reading from
+uint16_t calibrated = 123;  // shows if EEPROM used befor for offsets
+uint16_t credentialsSaved = 123;  // shows if EEPROM used befor for credentials
+float offset[7] = {0};
+float OWwO[7] = {0};  // Variables for DS18B20 Onewire Sensores with Offset (One Wire1 with Offset)
+bool OWnotconnected[7] = {false};
 uint8_t sensorToCalibrate = 0;
 
+//outsourced program parts
+#include "mbus.h"
+#include "html.h"
+#include "calibration.h"
+#include "sensorRefresh.h"
+#include "mqtt.h"
+#include "server.h"
 
 void setup() {
-  Serial.begin(2400, SERIAL_8E1);
+  Serial.setRxBufferSize(256);
+  Serial.begin(MBUS_BAUD_RATE, SERIAL_8E1);
 
   EEPROM.begin(512);
   EEPROM.get(eeAddrCalibrated, calibrated);
   if(calibrated==500){ // if calibrated not 500 the EEPROM is not used befor and full of junk 
-    for(uint8_t i = 0; i <=5; i++){
+    for(uint8_t i = 0; i <=userData.extension; i++){
       EEPROM.get(eeAddrOffset[i], offset[i]);
     }
   }
   else{
-      for(uint8_t i = 0; i < 5; i++){    
+      for(uint8_t i = 0; i < 7; i++){    
         EEPROM.put(eeAddrOffset[i], 0);  // copy offset 0 to EEPROM
       }
       calibrated = 500;
       EEPROM.put(eeAddrCalibrated, calibrated);  // copy the key to EEPROM that the EEPROM is writen and not full of junk.
   }
+  EEPROM.get(eeAddrCredentialsSaved, credentialsSaved);
+  if(credentialsSaved == 500){
+    EEPROM.get(100, userData );
+  }
+
   EEPROM.commit();
   EEPROM.end();
 
+  sprintf(html_buffer, index_html,userData.ssid,userData.mbusinoName,userData.extension,userData.sensorInterval/1000,userData.mbusInterval/1000,userData.broker,userData.mqttPort,userData.mqttUser);
 
+  WiFi.hostname(userData.mbusinoName);
+  client.setServer(userData.broker, userData.mqttPort);
+  client.setCallback(callback);
+
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(userData.ssid, userData.password);
+
+  byte tries = 0;
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(1000);
+    if (tries++ > 10) {
+      WiFi.mode(WIFI_AP);
+      WiFi.softAP("MBusino Setup Portal"); //, "secret");
+      apMode = true;
+      break;
+    }
+  }
+  setupServer();
+  if(apMode==true){
+    dnsServer.start(53, "*", WiFi.softAPIP());
+  }
+  server.addHandler(new CaptiveRequestHandler()).setFilter(ON_AP_FILTER);//only when requested from AP
+
+  //attach AsyncWebSocket
+ // ws.onEvent(onEvent);
+  server.addHandler(&ws);
+
+  // attach AsyncEventSource
+  server.addHandler(&events);
+
+  // Simple Firmware Update Form
+  server.on("/update", HTTP_GET, [](AsyncWebServerRequest *request){
+    //request->send(200, "text/html", "<form method='POST' action='/update' enctype='multipart/form-data'><input type='file' name='update'><input type='submit' value='Update'></form>");
+    request->send(200, "text/html", update_html);    
+  });
+  server.on("/update", HTTP_POST, [](AsyncWebServerRequest *request){
+    waitForRestart = !Update.hasError();
+    if(Update.hasError()==true){
+      timerRestart = millis();
+    }
+    AsyncWebServerResponse *response = request->beginResponse(200, "text/plain", waitForRestart?"success, restart now":"FAIL");
+    response->addHeader("Connection", "close");
+    request->send(response);
+  },[](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final){
+    if(!index){
+      //Serial.printf("Update Start: %s\n", filename.c_str());
+      Update.runAsync(true);
+      if(!Update.begin((ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000)){
+        Update.printError(Serial);
+      }
+    }
+    if(!Update.hasError()){
+      if(Update.write(data, len) != len){
+        Update.printError(Serial);
+      }
+    }
+    if(final){
+      if(Update.end(true)){
+        //Serial.printf("Update Success: %uB\n", index+len);
+      } else {
+        Update.printError(Serial);
+      }
+    }
+  });
+  ArduinoOTA.setPassword((const char *)"mbusino");
+  server.onNotFound(onRequest);
+
+  ArduinoOTA.begin(&server);
+  server.begin();
+
+  client.setBufferSize(6000);
 
   // OneWire vorbereiten
-  sensor1.setWaitForConversion(false);  // makes it async
-  sensor2.setWaitForConversion(false);  // makes it async
-  sensor3.setWaitForConversion(false);  // makes it async
-  sensor4.setWaitForConversion(false);  // makes it async
-  sensor5.setWaitForConversion(false);  // makes it async
+  if(userData.extension > 0){
+    sensor1.setWaitForConversion(false);  // makes it async
+    sensor2.setWaitForConversion(false);  // makes it async
+    sensor3.setWaitForConversion(false);  // makes it async
+    sensor4.setWaitForConversion(false);  // makes it async
+    sensor5.setWaitForConversion(false);  // makes it async
+  }
+  if(userData.extension == 7){
+    sensor6.setWaitForConversion(false);  // makes it async
+    sensor7.setWaitForConversion(false);  // makes it async
+  }
 
   // Start up the library
-  sensor1.begin();
-  sensor2.begin();
-  sensor3.begin();
-  sensor4.begin();
-  sensor5.begin();
+  if(userData.extension > 0){
+    sensor1.begin();
+    sensor2.begin();
+    sensor3.begin();
+    sensor4.begin();
+    sensor5.begin();
+  }
+  if(userData.extension == 7){
+    sensor6.begin();
+    sensor7.begin();
+  }
 
-  // Optional functionalities of EspMQTTClient
-  client.enableHTTPWebUpdater();                                           // Enable the web updater. User and password default to values of MQTTUsername and MQTTPassword. These can be overridded with enableHTTPWebUpdater("user", "password").
-  client.enableOTA();                                                      // Enable OTA (Over The Air) updates. Password defaults to MQTTPassword. Port is the default OTA port. Can be overridden with enableOTA("password", port).
-  client.enableLastWillMessage(MBUSINO_NAME"/lastwill", "I am going offline");  // You can activate the retain flag by setting the third parameter to true
-  client.setMaxPacketSize(6000);
+  if(userData.extension == 5){
+    // Vorbereitungen für den BME280
+    bmeStatus = bme.begin(0x76);
+  }
 
-  // Vorbereitungen für den BME280
-  bmeStatus = bme.begin(0x76);
-}
-
-// This function is called once everything is connected (Wifi and MQTT)
-// WARNING : YOU MUST IMPLEMENT IT IF YOU USE EspMQTTClient
-void onConnectionEstablished() {  // send a message to MQTT broker if connected.
-  client.publish(MBUSINO_NAME"/start", "bin hoch gefahren, WLAN und MQTT seht ");
-
-  client.subscribe(MBUSINO_NAME"/calibrateAverage", [](const String &mqttpayload) {
-    calibrationAverage();
-  });
-  client.subscribe(MBUSINO_NAME"/calibrateSensor", [](const String &mqttpayload) {
-    calibrationSensor(mqttpayload.toInt()-1);
-  });
-  client.subscribe(MBUSINO_NAME"/calibrateValue", [](const String &mqttpayload) {
-    calibrationValue(mqttpayload.toFloat());
-  });  
-  client.subscribe(MBUSINO_NAME"/calibrateBME", [](const String &mqttpayload) {
-    calibrationBME();
-  });
-  client.subscribe(MBUSINO_NAME"/calibrateSet0", [](const String &mqttpayload) {
-    calibrationSet0();
-  });    
-}
-
-void sensorRefresh1() {           //stößt aktuallisierte Sensorwerte aus den OneWire Sensoren an
-  sensor1.requestTemperatures();  // Send the command to get temperatures
-  sensor2.requestTemperatures();
-  sensor3.requestTemperatures();
-  sensor4.requestTemperatures();
-  sensor5.requestTemperatures();
-}
-void sensorRefresh2() {  //holt die aktuallisierten Sensorwerte aus den OneWire Sensoren
-  OW[0] = sensor1.getTempCByIndex(0);
-  OW[1] = sensor2.getTempCByIndex(0);
-  OW[2] = sensor3.getTempCByIndex(0);
-  OW[3] = sensor4.getTempCByIndex(0);
-  OW[4] = sensor5.getTempCByIndex(0);
-
-  OWwO[0] = OW[0] + offset[0];  // Messwert plus Offset from calibration
-  OWwO[1] = OW[1] + offset[1];
-  OWwO[2] = OW[2] + offset[2];
-  OWwO[3] = OW[3] + offset[3];
-  OWwO[4] = OW[4] + offset[4];
-
-  temperatur = bme.readTemperature();
-  druck = bme.readPressure() / 100.0F;
-  hoehe = bme.readAltitude(SEALEVELPRESSURE_HPA);
-  feuchte = bme.readHumidity();
 }
 
 
 void loop() {
   client.loop();  //MQTT Funktion
-  loop_start = millis();
-
-
-
-  if ((millis() - timerSensorRefresh1) > 200) {  // springt in die Funktion zum anstoßen der aktuallisierung der Sensorwerte
-    sensorRefresh1();
-    timerSensorRefresh1 = (millis() - 1000);
-  }
-  if ((millis() - timerSensorRefresh2) > 1000) {  // springt in die Funktion zum holen der neuen Sensorwerte
-    sensorRefresh2();
-    timerSensorRefresh1 = millis();
-    timerSensorRefresh2 = millis();
+  ArduinoOTA.handle();
+  if(apMode == true){
+    dnsServer.processNextRequest();
   }
 
-  if (millis() > (timerMQTT + publIntervalSensoren)) { //jede Sekunde folgende MQTT Nachrichten senden
-    for(uint8_t i = 0; i < 5; i++){
-      if(OW[i] != -127){
-        client.publish(MBUSINO_NAME"/OneWire/S" + String(i+1), String(OWwO[i]).c_str());
-        client.publish(MBUSINO_NAME"/OneWire/offset" + String(i+1), String(offset[i]).c_str());
-      }
-    }
-    client.publish(MBUSINO_NAME"/bme/Temperatur", String(temperatur).c_str());
-    client.publish(MBUSINO_NAME"/bme/Druck", String(druck).c_str());
-    client.publish(MBUSINO_NAME"/bme/Hoehe", String(hoehe).c_str());
-    client.publish(MBUSINO_NAME"/bme/Feuchte", String(feuchte).c_str());
+  if(apMode == true && millis() > 300000){
+    ESP.restart();
+  }
 
+  if (!client.connected() && ((millis() - timerReconnect) > 5000)) { //espClient.connected() &&
+    reconnect();
+    timerReconnect = millis();
+  }
+
+  if(credentialsReceived == true && waitForRestart == false){
+    EEPROM.begin(512);
+    EEPROM.put(100, userData);
+    credentialsSaved = 500;
+    EEPROM.put(eeAddrCredentialsSaved, credentialsSaved);
+    EEPROM.commit();
+    EEPROM.end();
+    timerRestart = millis();
+    waitForRestart = true;
+  }
+
+  if(waitForRestart==true && (millis() - timerRestart) > 1000){
+    ESP.restart();
+  }
+  
+  /////////////////for debug///////////////////////////////////
+  if((millis()-timerDebug) >10000){
+    timerDebug = millis();
+    client.publish(String(String(userData.mbusinoName) + "/settings/ssid").c_str(), userData.ssid); 
+    //client.publish(String(String(userData.mbusinoName) + "/settings/password").c_str(), String(userData.password)); 
+    client.publish(String(String(userData.mbusinoName) + "/settings/broker").c_str(), userData.broker); 
+    client.publish(String(String(userData.mbusinoName) + "/settings/port").c_str(), String(userData.mqttPort).c_str()); 
+    client.publish(String(String(userData.mbusinoName) + "/settings/user").c_str(), userData.mqttUser); 
+    client.publish(String(String(userData.mbusinoName) + "/settings/pswd").c_str(), userData.mqttPswrd); 
+    client.publish(String(String(userData.mbusinoName) + "/settings/name").c_str(), userData.mbusinoName); 
+    client.publish(String(String(userData.mbusinoName) + "/settings/extension").c_str(), String(userData.extension).c_str()); 
+    client.publish(String(String(userData.mbusinoName) + "/settings/mbusInterval").c_str(), String(userData.mbusInterval).c_str()); 
+    client.publish(String(String(userData.mbusinoName) + "/settings/sensorInterval").c_str(), String(userData.sensorInterval).c_str());     
+    client.publish(String(String(userData.mbusinoName) + "/settings/IP").c_str(), String(WiFi.localIP().toString()).c_str());
+    client.publish(String(String(userData.mbusinoName) + "/settings/MQTTreconnections").c_str(), String(conCounter-1).c_str());
     long rssi = WiFi.RSSI();
-    client.publish(MBUSINO_NAME"/RSSI", String(rssi).c_str());  
+    client.publish(String(String(userData.mbusinoName) + "/settings/RSSI").c_str(), String(rssi).c_str()); 
+    client.publish(String(String(userData.mbusinoName) + "/settings/version").c_str(), MBUSINO_VERSION); 
+  }
+  ///////////////////////////////////////////////////////////
+  
 
-    timerMQTT = millis();
+  if(userData.extension > 0){
+    if ((millis() - timerSensorRefresh1) > 200) {  // springt in die Funktion zum anstoßen der aktuallisierung der Sensorwerte
+      sensorRefresh1();
+      timerSensorRefresh1 = (millis() - 1000);
+    }
+    if ((millis() - timerSensorRefresh2) > 1000) {  // springt in die Funktion zum holen der neuen Sensorwerte
+      sensorRefresh2();
+      timerSensorRefresh1 = millis();
+      timerSensorRefresh2 = millis();
+    }
+  }  
+  if (millis() > (timerMQTT + userData.sensorInterval)) { //MQTT Nachrichten senden
+    for(uint8_t i = 0; i < userData.extension; i++){
+      if(OW[i] != -127){
+        client.publish(String(String(userData.mbusinoName) + "/OneWire/S" + String(i+1)).c_str(), String(OWwO[i]).c_str());
+        client.publish(String(String(userData.mbusinoName) + "/OneWire/offset" + String(i+1)).c_str(), String(offset[i]).c_str());
+      }      
+    }
+  
+    if(userData.extension == 5){
+      client.publish(String(String(userData.mbusinoName) + "/bme/Temperatur").c_str(), String(temperatur).c_str());
+      client.publish(String(String(userData.mbusinoName) + "/bme/Druck").c_str(), String(druck).c_str());
+      client.publish(String(String(userData.mbusinoName) + "/bme/Hoehe").c_str(), String(hoehe).c_str());
+      client.publish(String(String(userData.mbusinoName) + "/bme/Feuchte").c_str(), String(feuchte).c_str());
+    }
+     timerMQTT = millis();
   }
 
-  if ((loop_start-last_loop)>= MbusInterval || firstrun) { // 9800 = ~10 seconds
-    last_loop = loop_start; firstrun = false;
-
+  if(millis() - timerMbus > userData.mbusInterval){
+    timerMbus = millis();
+    timerMbus2 = millis();
+    mbusReq = true;
+    mbus_request_data(MBUS_ADDRESS);
+  }
+  if(millis() - timerMbus2 > 1000 && mbusReq == true){
+    mbusReq = false;
     bool mbus_good_frame = false;
     byte mbus_data[MBUS_DATA_SIZE] = { 0 };
-    mbus_request_data(MBUS_ADDRESS);
     mbus_good_frame = mbus_get_response(mbus_data, sizeof(mbus_data));
 
     /*
@@ -255,260 +371,59 @@ void loop() {
     for(uint8_t i = 0; i <= mbus_data[1]+1; i++){                                                             //|
       char buffer[3];                                                                                         //|
       sprintf(buffer,"%02X",mbus_data[i]);                                                                    //|
-      client.publish(String(MBUSINO_NAME"/debug/telegram_byte_"+String(i)), String(buffer).c_str());          //|
+      client.publish(String(String(userData.mbusinoName) + "/debug/telegram_byte_"+String(i)), String(buffer).c_str());          //|
     }                                                                                                         //|
     //--------------------------------------------------------------------------------------------------------------------------    
     */
+    //mbus_good_frame = true;
+    //byte mbus_data2[] = {0x68,0xC1,0xC1,0x68,0x08,0x00,0x72,0x09,0x34,0x75,0x73,0xC5,0x14,0x00,0x0D,0x43,0x00,0x00,0x00,0x04,0x78,0x41,0x63,0x65,0x04,0x04,0x06,0xAA,0x29,0x00,0x00,0x04,0x13,0x40,0xA1,0x75,0x00,0x04,0x2B,0x00,0x00,0x00,0x00,0x14,0x2B,0x3C,0xF3,0x00,0x00,0x04,0x3B,0x48,0x06,0x00,0x00,0x14,0x3B,0x4E,0x0E,0x00,0x00,0x02,0x5B,0x19,0x00,0x02,0x5F,0x19,0x00,0x02,0x61,0xFA,0xFF,0x02,0x23,0xAC,0x08,0x04,0x6D,0x03,0x2A,0xF1,0x2A,0x44,0x06,0x92,0x0C,0x00,0x00,0x44,0x13,0x2D,0x9B,0x1C,0x00,0x42,0x6C,0xDF,0x2C,0x01,0xFD,0x17,0x00,0x03,0xFD,0x0C,0x05,0x00,0x00,0x84,0x10,0x06,0x1A,0x00,0x00,0x00,0xC4,0x10,0x06,0x05,0x00,0x00,0x00,0x84,0x20,0x06,0x00,0x00,0x00,0x00,0xC4,0x20,0x06,0x00,0x00,0x00,0x00,0x84,0x30,0x06,0x00,0x00,0x00,0x00,0xC4,0x30,0x06,0x00,0x00,0x00,0x00,0x84,0x40,0x13,0x00,0x00,0x00,0x00,0xC4,0x40,0x13,0x00,0x00,0x00,0x00,0x84,0x80,0x40,0x13,0x00,0x00,0x00,0x00,0xC4,0x80,0x40,0x13,0x00,0x00,0x00,0x00,0x84,0xC0,0x40,0x13,0x00,0x00,0x00,0x00,0xC4,0xC0,0x40,0x13,0x00,0x00,0x00,0x00,0x75,0x16};
+
 
     if (mbus_good_frame) {
       int packet_size = mbus_data[1] + 6; 
-      MBusinoLib payload(255);  
-      DynamicJsonDocument jsonBuffer(4080);
-      JsonArray root = jsonBuffer.createNestedArray();  
+      MBusinoLib payload(254);  
+      JsonDocument jsonBuffer;
+      JsonArray root = jsonBuffer.add<JsonArray>();  
       uint8_t fields = payload.decode(&mbus_data[Startadd], packet_size - Startadd - 2, root); 
-      
-      serializeJsonPretty(root, jsonstring);
-      client.publish(MBUSINO_NAME"/MBus/error", String(payload.getError()));  // kann auskommentiert werden wenn es läuft
-      client.publish(MBUSINO_NAME"/MBus/jsonstring", String(jsonstring));
-
+      char jsonstring[2048] = { 0 };
+      yield();
+      serializeJson(root, jsonstring);
+      client.publish(String(String(userData.mbusinoName) + "/MBus/error").c_str(), String(payload.getError()).c_str());  // kann auskommentiert werden wenn es läuft
+      yield();
+      client.publish(String(String(userData.mbusinoName) + "/MBus/jsonstring").c_str(), jsonstring);
+      uint8_t address = mbus_data[5];
+      client.publish(String(String(userData.mbusinoName) + "/MBus/address").c_str(), String(address).c_str());        
 
       for (uint8_t i=0; i<fields; i++) {
         uint8_t code = root[i]["code"].as<int>();
         const char* name = root[i]["name"];
         const char* units = root[i]["units"];           
         double value = root[i]["value_scaled"].as<double>(); 
-        const char* valueString = root[i]["value_string"];            
+        const char* valueString = root[i]["value_string"];                
 
         //two messages per value, values comes as number or as ASCII string or both
-        client.publish(String(MBUSINO_NAME"/MBus/"+String(i+1)+"_vs_"+String(name)), valueString); // send the value if a ascii value is aviable (variable length)
-        client.publish(String(MBUSINO_NAME"/MBus/"+String(i+1)+"_"+String(name)), String(value,3).c_str()); // send the value if a real value is aviable (standard)
-        client.publish(String(MBUSINO_NAME"/MBus/"+String(i+1)+"_"+String(name)+"_unit"), units);
+        client.publish(String(String(userData.mbusinoName) + "/MBus/"+String(i+1)+"_vs_"+String(name)).c_str(), valueString); // send the value if a ascii value is aviable (variable length)
+        client.publish(String(String(userData.mbusinoName) + "/MBus/"+String(i+1)+"_"+String(name)).c_str(), String(value,3).c_str()); // send the value if a real value is aviable (standard)
+        client.publish(String(String(userData.mbusinoName) + "/MBus/"+String(i+1)+"_"+String(name)+"_unit").c_str(), units);
         //or only one message
-        //client.publish(String(MBUSINO_NAME"/MBus/"+String(i+1)+"_"+String(name)+"_in_"+String(units)), String(value,3).c_str());
+        //client.publish(String(String(userData.mbusinoName) + "/MBus/"+String(i+1)+"_"+String(name)+"_in_"+String(units)), String(value,3).c_str());
 
         if (i == 3){  // Sensostar Bugfix --> comment it out if you use not a Sensostar
           float flow = root[5]["value_scaled"].as<float>();
           float delta = root[9]["value_scaled"].as<float>();
           float calc_power = delta * flow * 1163;          
-          client.publish(MBUSINO_NAME"/MBus/4_power_calc", String(calc_power).c_str());           
-        }        
+          client.publish(String(String(userData.mbusinoName) + "/MBus/4_power_calc").c_str(), String(calc_power).c_str());                    
+        }   
+        yield();      
       }
-  
     } 
     else {
   //Fehlermeldung
-        client.publish(String(MBUSINO_NAME"/MBUSerror"), "no_good_telegram");
+        client.publish(String(String(userData.mbusinoName) + "/MBUSerror").c_str(), "no_good_telegram");
     }
   }
 }
 
-void mbus_request_data(byte address) {
-  mbus_short_frame(address, 0x5b);
-}
 
-void mbus_short_frame(byte address, byte C_field) {
-  byte data[6];
 
-  data[0] = 0x10;
-  data[1] = C_field;
-  data[2] = address;
-  data[3] = data[1] + data[2];
-  data[4] = 0x16;
-  data[5] = '\0';
 
-  Serial.write((char *)data);
-}
-
-bool mbus_get_response(byte *pdata, unsigned char len_pdata) {
-  byte bid = 0;             // current byte of response frame
-  byte bid_end = 255;       // last byte of frame calculated from length byte sent
-  byte bid_checksum = 255;  // checksum byte of frame (next to last)
-  byte len = 0;
-  byte checksum = 0;
-  bool long_frame_found = false;
-  bool complete_frame = false;
-  bool frame_error = false;
-
-  unsigned long timer_start = millis();
-  while (!frame_error && !complete_frame && (millis() - timer_start) < MBUS_TIMEOUT) {
-    while (Serial.available()) {
-      byte received_byte = (byte)Serial.read();
-
-      // Try to skip noise
-      if (bid == 0 && received_byte != 0xE5 && received_byte != 0x68) {
-        continue;
-      }
-
-      if (bid > len_pdata) {
-        return MBUS_BAD_FRAME;
-      }
-      pdata[bid] = received_byte;
-
-      // Single Character (ACK)
-      if (bid == 0 && received_byte == 0xE5) {
-        return MBUS_GOOD_FRAME;
-      }
-
-      // Long frame start
-      if (bid == 0 && received_byte == 0x68) {
-        long_frame_found = true;
-      }
-
-      if (long_frame_found) {
-        // 2nd byte is the frame length
-        if (bid == 1) {
-          len = received_byte;
-          bid_end = len + 4 + 2 - 1;
-          bid_checksum = bid_end - 1;
-        }
-
-        if (bid == 2 && received_byte != len) {  // 3rd byte is also length, check that its the same as 2nd byte
-          frame_error = true;
-        }
-        if (bid == 3 && received_byte != 0x68) {
-          ;  // 4th byte is the start byte again
-          frame_error = true;
-        }
-        if (bid > 3 && bid < bid_checksum) checksum += received_byte;  // Increment checksum during data portion of frame
-
-        if (bid == bid_checksum && received_byte != checksum) {  // Validate checksum
-          frame_error = true;
-        }
-        if (bid == bid_end && received_byte == 0x16) {  // Parse frame if still valid
-          complete_frame = true;
-        }
-      }
-      bid++;
-    }
-  }
-
-  if (complete_frame && !frame_error) {
-    return MBUS_GOOD_FRAME;
-  } else {
-    return MBUS_BAD_FRAME;
-  }
-}
-
-void calibrationAverage() {
-
-  client.publish(MBUSINO_NAME"/cal/started", "buliding average");
-
-  float sum = 0;
-  uint8_t connected = 0;
-    for(uint8_t i = 0; i < 5; i++){
-      if(OW[i] == -127){ 
-        OWnotconnected[i] = true;       
-      }  
-      else{  
-        sum += OW[i];
-        connected++;
-      }
-    }
-  float average = sum / connected;
-  client.publish(MBUSINO_NAME"/cal/connected", String(connected).c_str());
-  client.publish(MBUSINO_NAME"/cal/sum", String(sum).c_str());
-  client.publish(MBUSINO_NAME"/cal/average", String(average).c_str()); 
-
-  for(uint8_t i = 0; i < 5; i++){
-    if(!OWnotconnected[i]){
-      offset[i] = average - OW[i];
-    }
-
-  }
-  for(uint8_t i = 0; i < 5; i++){
-    if(!OWnotconnected[i]){
-      client.publish(MBUSINO_NAME"/cal/offsetS" + String(i+1), String(offset[i]).c_str());
-    }
-  }
-  EEPROM.begin(512);
-  for(uint8_t i = 0; i < 5; i++){
-    if(!OWnotconnected[i]){
-      EEPROM.put(eeAddrOffset[i], offset[i]);  // copy offset to EEPROM
-    }
-  }
-  EEPROM.commit();
-  EEPROM.end();
-}
-
-void calibrationSensor(uint8_t sensor){
-    if((sensor<5) && (OW[sensor]!= -127)){
-      sensorToCalibrate = sensor;
-    }
-    else{
-      client.publish(MBUSINO_NAME"/cal/offffsetS" + String(sensor+1), "No valid sensor");
-    }
-
-}
-
-void calibrationValue(float value){
-  client.publish(MBUSINO_NAME"/cal/started", "set new offset");
-   
-  if(OW[sensorToCalibrate] != -127){
-    offset[sensorToCalibrate] += value;
-    client.publish(MBUSINO_NAME"/cal/offsetS" + String(sensorToCalibrate+1), String(offset[sensorToCalibrate]).c_str());
-    EEPROM.begin(512);
-    EEPROM.put(eeAddrOffset[sensorToCalibrate], offset[sensorToCalibrate]);  // copy offset to EEPROM
-    EEPROM.commit();
-    EEPROM.end();
-  }
-  else{
-    client.publish(MBUSINO_NAME"/cal/offsetS" + String(sensorToCalibrate), "No Sensor");
-  }
-}
-
-void calibrationBME(){
-
-  client.publish(MBUSINO_NAME"/cal/started", "set BME280 based offset");
-  client.publish(MBUSINO_NAME"/cal/BME", String(temperatur).c_str());
-
-  for(uint8_t i = 0; i < 5; i++){
-    if(OW[i] == -127){ 
-     OWnotconnected[i] = true;       
-     }  
-  }
-
-  for(uint8_t i = 0; i < 5; i++){
-    if(!OWnotconnected[i]){
-      offset[i] = temperatur - OW[i];
-    }
-
-  }
-  for(uint8_t i = 0; i < 5; i++){
-    if(!OWnotconnected[i]){
-      client.publish(MBUSINO_NAME"/cal/offsetS" + String(i+1), String(offset[i]).c_str());
-    }
-  }
-  EEPROM.begin(512);
-  for(uint8_t i = 0; i < 5; i++){
-    if(!OWnotconnected[i]){
-      EEPROM.put(eeAddrOffset[i], offset[i]);  // copy offset to EEPROM
-    }
-  }
-  EEPROM.commit();
-  EEPROM.end();
-}
-
-void calibrationSet0(){
-
-  client.publish(MBUSINO_NAME"/cal/started", "set all offsets 0");
-
-  for(uint8_t i = 0; i < 5; i++){
-    if(OW[i] == -127){ 
-     OWnotconnected[i] = true;       
-     }  
-  }
-  for(uint8_t i = 0; i < 5; i++){
-      offset[i] = 0;
-  }
-  for(uint8_t i = 0; i < 5; i++){
-    if(!OWnotconnected[i]){
-      client.publish(MBUSINO_NAME"/cal/offsetS" + String(i+1), String(offset[i]).c_str());
-    }
-  }
-  EEPROM.begin(512);
-  for(uint8_t i = 0; i < 5; i++){
-    EEPROM.put(eeAddrOffset[i], offset[i]);  // copy offset to EEPROM
-  }
-  EEPROM.commit();
-  EEPROM.end();
-}
