@@ -8,9 +8,9 @@ struct autodiscover {
 
 } adVariables; // home assistand auto discover
 
-const char bmeValue[4][20] = {"Temperatur","Druck","Hoehe","Feuchte"};
-const char bmeDeviceClass[4][20] = {"temperature","pressure","distance","humidity"};
-const char bmeUnits[4][11] = {"°C","mbar","m","%"};
+const char bmeValue[4][12] = {"temperature","pressure","altitude","humidity"};
+const char bmeDeviceClass[4][12] = {"temperature","pressure","distance","humidity"};
+const char bmeUnits[4][5] = {"°C","mbar","m","%"};
 
 //const char vs[4] = "_vs"; //placeholder for insert "_vs" for valuestring is used instead of value
 //const char[4] noVs = {0}; //empty, no Valuestring
@@ -31,11 +31,11 @@ void haHandoverMbus(uint8_t haCounter, const char* haName, const char* units, co
   }else{
     strcpy(adVariables.haUnits,""); 
   }
-    strcpy(adVariables.stateClass,stateClass);
+  strcpy(adVariables.stateClass,stateClass);
 
-    if(deviceClass[0] != 0){
-      strcpy(adVariables.deviceClass,String("\"device_class\": \"" + String(deviceClass) + "\",").c_str());
-    }
+  if(deviceClass[0] != 0){
+    strcpy(adVariables.deviceClass,String("\"device_class\": \"" + String(deviceClass) + "\",").c_str());
+  }
     //if(units[1]==89){ //if the secon caracter "Y" no unit will be submitted.
       //strcpy(adVariables.haUnits,"");
       //strcpy(adVariables.valueString,"_vs"); //set "_vs" befor the value name     
