@@ -61,12 +61,6 @@ const char index_html[] PROGMEM = R"rawliteral(
         <div class='form-floating'><label>SSID</label><input type='text' value='%s' class='form-control' maxlength = '29' name='ssid'></div>
         <div class='form-floating'><label>Password</label><input type='password' class='form-control' maxlength = '29' name='password'></div>
         <div class='form-floating'><label>Device Name</label><input type='text' value='%s' class='form-control' maxlength = '10' name='name'>
-        </div><br><label for='extension'>Stage of Extension:</label><br><select name='extension' id='extension'>
-          <option value='5'>(5) 5x DS18B20 + BME</option>
-          <option value='7'>(7) 7x DS18B20 no BME</option>
-          <option value='0'>(0) only M-Bus</option>
-          <option value='' selected>choose option</option>
-        </select>  stored: %u <br>
         </div><br><label for='haAd'>generate Home-Assitant autodiscovery messages:</label><br><select name='haAd' id='haAd'>
           <option value='0'>(0) no</option>
           <option value='1'>(1) yes</option>
@@ -77,7 +71,6 @@ const char index_html[] PROGMEM = R"rawliteral(
           <option value='1'>(1) yes</option>
           <option value='' selected>choose option</option>
         </select>  stored: %u <br><br>             
-        <div class='form-floating'><label>Sensor publish interval sec.</label><input type='text' value='%u' class='form-control' name='sensorInterval'></div>
         <div class='form-floating'><label>M-Bus publish interval sec.</label><input type='text' value='%u' class='form-control' name='mbusInterval'></div>
         <div class='form-floating'><label>MQTT Broker</label><input type='text' value='%s' class='form-control' maxlength = '19' name='broker'></div>
         <div class='form-floating'><label>MQTT Port</label><input type='text' value='%u' class='form-control' name='mqttPort'></div>
@@ -134,3 +127,5 @@ const char update_html[] PROGMEM = R"rawliteral(
     </main>
   </body>
 </html>)rawliteral";
+
+const size_t update_htmlLength = strlen_P(update_html);

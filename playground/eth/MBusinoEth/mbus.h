@@ -24,11 +24,7 @@ void mbus_short_frame(byte address, byte C_field) {
   data[3] = data[1] + data[2];
   data[4] = 0x16;
   data[5] = '\0';
-  #if defined(ESP8266)
-  Serial.write((char *)data,5);
-  #elif defined(ESP32)
   MbusSerial.write((char *)data,5);
-  #endif
 }
 
 void mbus_request_data(byte address) {
@@ -45,35 +41,21 @@ bool mbus_get_response(byte *pdata, unsigned char len_pdata) {
   bool complete_frame = false;
   bool frame_error = false;
   uint16_t j = 0;
-  uint16_t k = 0;
 
   while (!frame_error && !complete_frame){
     j++;
-    
-    if(j>355){
+    if(j>255){
       frame_error = true;
-      fehlercode = 1;
     }
-  #if defined(ESP8266)
-  while (Serial.available()) {
-      byte received_byte = (byte)Serial.read();
-  #elif defined(ESP32)
   while (MbusSerial.available()) {
       byte received_byte = (byte)MbusSerial.read();
-  #endif
-
-      komplettesTelegramm[k] = received_byte;
-      k++;
-
       // Try to skip noise
       if (bid == 0 && received_byte != 0xE5 && received_byte != 0x68) {
-        zaehlerVor68++;
         continue;
       }
 
       if (bid > len_pdata) {
         return MBUS_BAD_FRAME;
-        fehlercode = 2;
       }
       pdata[bid] = received_byte;
 
@@ -97,21 +79,18 @@ bool mbus_get_response(byte *pdata, unsigned char len_pdata) {
 
         if (bid == 2 && received_byte != len) {  // 3rd byte is also length, check that its the same as 2nd byte
           frame_error = true;
-          fehlercode = 3;
         }
-        if (bid == 3 && received_byte != 0x68) {  // 4th byte is the start byte again
+        if (bid == 3 && received_byte != 0x68) {
+          ;  // 4th byte is the start byte again
           frame_error = true;
-          fehlercode = 4;
         }
         if (bid > 3 && bid < bid_checksum) checksum += received_byte;  // Increment checksum during data portion of frame
 
         if (bid == bid_checksum && received_byte != checksum) {  // Validate checksum
           frame_error = true;
-          fehlercode = 5;
         }
         if (bid == bid_end && received_byte == 0x16) {  // Parse frame if still valid
           complete_frame = true;
-          fehlercode = 6;
         }
       }
       bid++;
@@ -131,13 +110,8 @@ void mbus_normalize(byte address) {
 }
 
 void mbus_clearRXbuffer(){
-  #if defined(ESP8266)
-  while (Serial.available()) {
-      byte received_byte = (byte)Serial.read();
-  #elif defined(ESP32)
   while (MbusSerial.available()) {
       byte received_byte = (byte)MbusSerial.read();
-  #endif
   }
 }
 
@@ -162,9 +136,5 @@ void mbus_set_address(byte oldaddress, byte newaddress) {
   data[11] = 0x16;
   data[12] = '\0';
   
-  #if defined(ESP8266)
-  Serial.write((char*)data,12);
-  #elif defined(ESP32)
   MbusSerial.write((char*)data,12);
-  #endif
 }
